@@ -98,6 +98,19 @@ grep -n "'session/prompt'" -A 12 "$DSH_NM"/@*/dsh-api-session-controller/lib/typ
 
 （包名随端点所属服务变，例如 `session/*` 在 `dsh-api-session-controller`。）
 
+
+### 4.1 新建 / 归档会话
+
+| 端点 | args | 说明 |
+|---|---|---|
+| `session/create` | `request: {workspaceId? \| cwd?, sessionId?, agentPreset?}` | 新建或复用空白会话，返回 `{sessionId, agentPreset?}` |
+| `workspace/archiveSession` | `request: {sessionId, stopActivity?}` | 归档；返回 `{archivedSessionIds}`。默认拒绝活跃会话（`workspace/session-active`），`stopActivity:true` 先请求停掉 turn/子代理/后台作业/定时任务 |
+| `workspace/unarchiveSession` | `request: {sessionId}` | 取消归档 |
+
+归档 ≠ 删除：`session/list` 仍返回被归档的会话，会话日志仍在磁盘上；归档集持久化在
+`~/.dsh/storages/workspace.json` 的 `global.archivedSessionIds`。宿主对会话句柄有缓存，
+手动删目录会被重建（并留下 NFS `.nfs*` 残留），要真删得等宿主重启后。
+
 ## 5. 单写租约、headless 接管
 
 - 每条会话有自己的 `session.lock`，宿主对**打开中/活跃**的会话持有 `flock`（`dsh-session-persistence-jsonl`

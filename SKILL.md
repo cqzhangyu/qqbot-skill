@@ -115,6 +115,28 @@ qqbot_send_text(text="…")                                        # 省略 targ
 | 对端会话和 hub 在同一宿主（都是 `dsh web` 里的会话） | 直接调 `qqbot_send_text` 带 target，绕过 hub，最快 |
 | 不确定宿主 / 想让人过一遍 | `send hub "…"`，由 hub 决定要不要主动推 |
 
+## 新建 / 销毁会话
+
+```bash
+python3 $S new --title "临时验证"        # 新建（可选 --cwd / --workspace / --preset）
+python3 $S rm <target>                  # 归档 = UI 层面的"销毁"
+python3 $S rm <target> --force           # 它还在跑时：先停 turn/子代理/后台作业/定时任务，再归档
+python3 $S unarchive <target>            # 撤销归档
+```
+
+**新建**：走 `session/create`，返回 `sessionId`（可能复用同 id 的空白会话）。新建出来是空会话、没有标题，`--title` 会再调一次 `session/rename`；`--cwd` 与 `--workspace` 互斥。
+
+**销毁**：dsh **没有** "delete session" 的 RPC，只有**归档**（`workspace/archiveSession`）：
+
+| 归档的影响 | 不影响的 |
+|---|---|
+| GUI 侧栏不再显示 | `session/list` **仍返回它** |
+| 任何新 turn 被 archived-gate 在 pre-step 拒掉（`turn/end reason=blocked`，不产生模型请求） | 磁盘日志仍在（`~/.dsh/sessions/<slug>/<id>/`） |
+| 归档集记在 `~/.dsh/storages/workspace.json` 的 `global.archivedSessionIds`，`list` 用 🗄 标出 | 已经写下的历史 |
+
+- `--force` 会在归档写入前请求停掉它的 turn、子代理、后台作业与定时任务；不加时若它还在跑，归档会被 `workspace/session-active` 拒绝。
+- **不要手动删磁盘**：宿主持有会话句柄，删了会被重建。我们实测过空白会话：`rm -rf` 报 `Directory not empty`，目录里只剩 NFS `.nfs*` 残留，`session/list` 变成一条无标题幽灵，直到宿主重启才消失。要真回收空间：先 `rm` 归档，重启宿主后再删目录。
+
 ## 这些值从哪来（本 skill 不记录任何实际值）
 
 本 skill 里不放 token、session id、openid、摘要之类的真实值，一律现取：

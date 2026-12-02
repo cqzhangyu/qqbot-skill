@@ -10,6 +10,11 @@
   list [--all]            列出会话：id / 标题 / 是否活着
   hub                     打印 QQ 机器人会话（hub）的 session id
   whoami                  打印自己的 id（$DSH_SESSION_ID）与 hub
+  new [--cwd D] [--workspace W] [--preset P] [--title T]
+                          新建一个空会话（走 session/create），可选顺手改名
+  rm <target> [--force]   归档会话（workspace/archiveSession）：从列表消失、禁止再跑；
+                          --force 时先停掉它正在跑的 turn/子代理/后台作业/定时任务
+  unarchive <target>      取消归档（workspace/unarchiveSession）
   send <target> <text>    向目标会话投一条用户消息（默认 mode=queue）
                           --steer  改为插话（对方正在跑 turn 时插进当前 turn）
                           --dry-run 只打印将要发送的 JSON，不发
@@ -50,6 +55,7 @@ CACHE_DIR = os.path.join(HOME, ".cache", "dsh-session-rpc")
 TOKEN_FILE = os.path.join(CACHE_DIR, "token")
 COOKIE_FILE = os.path.join(CACHE_DIR, "cookie")
 PREFS = os.path.join(HOME, ".dsh-qqbot", "model-prefs.json")
+WORKSPACE_STATE = os.path.join(HOME, ".dsh", "storages", "workspace.json")
 PROJCACHE = os.path.join(HOME, ".dsh", "storages", "session_projcache", "sessions")
 SESSIONS_ROOT = os.path.join(HOME, ".dsh", "sessions")
 
@@ -105,6 +111,15 @@ def titles() -> dict[str, str]:
         if isinstance(title, str) and title:
             out[sid] = title
     return out
+
+
+def archived_ids() -> set[str]:
+    """归档（=从 GUI 侧栏移除、禁止再跑）的 session id 集合。"""
+    try:
+        with open(WORKSPACE_STATE, encoding="utf-8") as fh:
+            return set(json.load(fh).get("global", {}).get("archivedSessionIds") or [])
+    except (OSError, ValueError):
+        return set()
 
 
 def hub_id() -> str | None:
@@ -260,6 +275,7 @@ def cmd_list(as_json: bool) -> None:
     items = rpc("session/list", {"_request": {}})
     live = {i["sessionId"]: i for i in items.get("items", [])}
     tmap = titles()
+    archived = archived_ids()
     rows = []
     for sid in sorted(set(live) | set(tmap)):
         meta = live.get(sid, {})
@@ -270,6 +286,7 @@ def cmd_list(as_json: bool) -> None:
             "agent": meta.get("agentAvailable"),
             "updatedAt": meta.get("updatedAt"),
             "hub": sid == hub_id(),
+            "archived": sid in archived,
         })
     rows.sort(key=lambda r: r["updatedAt"] or 0, reverse=True)
     if as_json:
@@ -277,8 +294,10 @@ def cmd_list(as_json: bool) -> None:
         return
     print(f"{'':2} {'session id':38} {'running':7} {'agent':5}  title")
     for r in rows:
-        mark = "★" if r["hub"] else " "
+        mark = "★" if r["hub"] else ("🗄" if r["archived"] else " ")
         print(f"{mark:2} {r['id']:38} {str(r['running']):7} {str(r['agent']):5}  {r['title']}")
+    if archived:
+        print("\n★=hub  🗄=已归档（GUI 侧栏不显示、禁止再跑；`unarchive` 恢复）")
 
 
 def cmd_whoami() -> None:
@@ -352,6 +371,48 @@ def cmd_tail(target: str, n: int) -> None:
         print(f"{flag} [{seq}] {text[:400]}")
 
 
+def cmd_new(cwd: str | None, workspace: str | None, preset: str | None, title: str | None) -> None:
+    request: dict = {}
+    if cwd:
+        request["cwd"] = cwd
+    if workspace:
+        request["workspaceId"] = workspace
+    if preset:
+        request["agentPreset"] = preset
+    value = rpc("session/create", {"request": request})
+    sid = value.get("sessionId")
+    if not sid:
+        die(1, f"session/create 没返回 sessionId：{value}")
+    if title:
+        rpc("session/rename", {"request": {"sessionId": sid, "title": title}})
+    print(f"✅ 已创建 {sid}  {titles().get(sid) or title or ''}")
+
+
+def cmd_rm(target: str, force: bool) -> None:
+    sid = resolve(target)
+    request: dict = {"sessionId": sid}
+    if force:
+        # 先请求停掉 turn / 子代理 / 后台作业 / 定时任务，再做归档写入
+        request["stopActivity"] = True
+    try:
+        value = rpc("workspace/archiveSession", {"request": request})
+    except SystemExit:
+        print("提示：若报 workspace/session-active，说明它还有在跑的东西；"
+              "确认可以打断后加 --force 重试。", file=sys.stderr)
+        raise
+    ids = value.get("archivedSessionIds") or []
+    print(f"✅ 已归档 {sid}  {titles().get(sid, '')}\n"
+          f"   影响：GUI 侧栏不再显示、任何 turn 都会被 archived-gate 拒掉；\n"
+          f"   不影响：`session/list` 仍返回它、磁盘日志仍在。当前归档 {len(ids)} 个。\n"
+          f"   彻底删除见 SKILL.md「新建 / 销毁会话」。")
+
+
+def cmd_unarchive(target: str) -> None:
+    sid = resolve(target)
+    rpc("workspace/unarchiveSession", {"request": {"sessionId": sid}})
+    print(f"✅ 已取消归档 {sid}  {titles().get(sid, '')}")
+
+
 def cmd_call(method: str, args_text: str) -> None:
     if args_text.startswith("@"):
         args_text = read_file(args_text[1:])
@@ -380,6 +441,19 @@ def main() -> None:
     p.add_argument("target")
     p.add_argument("n", nargs="?", type=int, default=8)
 
+    p = sub.add_parser("new", help="新建一个空会话")
+    p.add_argument("--cwd", help="会话独占的目录（与 --workspace 互斥）")
+    p.add_argument("--workspace", help="加入已有 workspace（与 --cwd 互斥）")
+    p.add_argument("--preset", help="agent preset id")
+    p.add_argument("--title", help="顺手改成这个标题")
+
+    p = sub.add_parser("rm", help="归档会话（UI 层面的销毁）")
+    p.add_argument("target")
+    p.add_argument("--force", action="store_true", help="先停掉它正在跑的 turn/子代理/后台作业/定时任务")
+
+    p = sub.add_parser("unarchive", help="取消归档")
+    p.add_argument("target")
+
     p = sub.add_parser("call", help="直接调 Remote 方法")
     p.add_argument("method", help="如 session/list")
     p.add_argument("args", nargs="?", default="{}", help="JSON 或 @文件")
@@ -395,6 +469,12 @@ def main() -> None:
         cmd_send(a.target, a.text, "steer" if a.steer else "queue", a.dry_run)
     elif a.cmd == "tail":
         cmd_tail(a.target, a.n)
+    elif a.cmd == "new":
+        cmd_new(a.cwd, a.workspace, a.preset, a.title)
+    elif a.cmd == "rm":
+        cmd_rm(a.target, a.force)
+    elif a.cmd == "unarchive":
+        cmd_unarchive(a.target)
     elif a.cmd == "call":
         cmd_call(a.method, a.args)
 
