@@ -12,8 +12,8 @@
   whoami                  打印自己的 id（$DSH_SESSION_ID）与 hub
   new [--cwd D] [--workspace W] [--preset P] [--title T]
                           新建一个空会话（走 session/create），可选顺手改名
-  rm <target> [--force]   归档会话（workspace/archiveSession）：从列表消失、禁止再跑；
-                          --force 时先停掉它正在跑的 turn/子代理/后台作业/定时任务
+  rm <target>             删除会话：先停掉它正在跑的 turn/子代理/后台作业/定时任务，
+                          再归档（workspace/archiveSession）；从 GUI 消失、禁止再跑
   unarchive <target>      取消归档（workspace/unarchiveSession）
   send <target> <text>    向目标会话投一条用户消息（默认 mode=queue）
                           --steer  改为插话（对方正在跑 turn 时插进当前 turn）
@@ -388,23 +388,20 @@ def cmd_new(cwd: str | None, workspace: str | None, preset: str | None, title: s
     print(f"✅ 已创建 {sid}  {titles().get(sid) or title or ''}")
 
 
-def cmd_rm(target: str, force: bool) -> None:
+def cmd_rm(target: str) -> None:
+    """删除会话 = 归档。
+
+    dsh 没有 delete-session 的 RPC，归档是唯一的"删除"语义：先请求停掉它的
+    turn / 子代理 / 后台作业 / 定时任务（stopActivity），再做归档写入。
+    """
     sid = resolve(target)
-    request: dict = {"sessionId": sid}
-    if force:
-        # 先请求停掉 turn / 子代理 / 后台作业 / 定时任务，再做归档写入
-        request["stopActivity"] = True
-    try:
-        value = rpc("workspace/archiveSession", {"request": request})
-    except SystemExit:
-        print("提示：若报 workspace/session-active，说明它还有在跑的东西；"
-              "确认可以打断后加 --force 重试。", file=sys.stderr)
-        raise
+    value = rpc("workspace/archiveSession",
+                {"request": {"sessionId": sid, "stopActivity": True}})
     ids = value.get("archivedSessionIds") or []
-    print(f"✅ 已归档 {sid}  {titles().get(sid, '')}\n"
-          f"   影响：GUI 侧栏不再显示、任何 turn 都会被 archived-gate 拒掉；\n"
-          f"   不影响：`session/list` 仍返回它、磁盘日志仍在。当前归档 {len(ids)} 个。\n"
-          f"   彻底删除见 SKILL.md「新建 / 销毁会话」。")
+    print(f"✅ 已删除（归档）{sid}  {titles().get(sid, '')}\n"
+          f"   GUI 侧栏不再显示；任何 turn 都会被 archived-gate 拒掉；"
+          f"当前归档 {len(ids)} 个。\n"
+          f"   （dsh 的删除语义就是归档：`session/list` 仍返回它、磁盘日志保留。）")
 
 
 def cmd_unarchive(target: str) -> None:
@@ -447,9 +444,8 @@ def main() -> None:
     p.add_argument("--preset", help="agent preset id")
     p.add_argument("--title", help="顺手改成这个标题")
 
-    p = sub.add_parser("rm", help="归档会话（UI 层面的销毁）")
+    p = sub.add_parser("rm", help="删除会话（= 停掉活动并归档）")
     p.add_argument("target")
-    p.add_argument("--force", action="store_true", help="先停掉它正在跑的 turn/子代理/后台作业/定时任务")
 
     p = sub.add_parser("unarchive", help="取消归档")
     p.add_argument("target")
@@ -472,7 +468,7 @@ def main() -> None:
     elif a.cmd == "new":
         cmd_new(a.cwd, a.workspace, a.preset, a.title)
     elif a.cmd == "rm":
-        cmd_rm(a.target, a.force)
+        cmd_rm(a.target)
     elif a.cmd == "unarchive":
         cmd_unarchive(a.target)
     elif a.cmd == "call":

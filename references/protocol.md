@@ -104,12 +104,12 @@ grep -n "'session/prompt'" -A 12 "$DSH_NM"/@*/dsh-api-session-controller/lib/typ
 | 端点 | args | 说明 |
 |---|---|---|
 | `session/create` | `request: {workspaceId? \| cwd?, sessionId?, agentPreset?}` | 新建或复用空白会话，返回 `{sessionId, agentPreset?}` |
-| `workspace/archiveSession` | `request: {sessionId, stopActivity?}` | 归档；返回 `{archivedSessionIds}`。默认拒绝活跃会话（`workspace/session-active`），`stopActivity:true` 先请求停掉 turn/子代理/后台作业/定时任务 |
+| `workspace/archiveSession` | `request: {sessionId, stopActivity?}` | 归档；返回 `{archivedSessionIds}`。不带 `stopActivity` 时会拒绝活跃会话（`workspace/session-active`）；本 skill 的 `rm` 固定传 `stopActivity:true`，先请求停掉 turn/子代理/后台作业/定时任务再写归档 |
 | `workspace/unarchiveSession` | `request: {sessionId}` | 取消归档 |
 
-归档 ≠ 删除：`session/list` 仍返回被归档的会话，会话日志仍在磁盘上；归档集持久化在
+归档就是 dsh 的"删除"：`session/list` 仍返回被归档的会话、会话日志仍在磁盘上；归档集持久化在
 `~/.dsh/storages/workspace.json` 的 `global.archivedSessionIds`。宿主对会话句柄有缓存，
-手动删目录会被重建（并留下 NFS `.nfs*` 残留），要真删得等宿主重启后。
+手动删目录会被重建（并留下 NFS `.nfs*` 残留），所以不要手删。
 
 ## 5. 单写租约、headless 接管
 
