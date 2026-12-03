@@ -40,6 +40,7 @@ python3 $S whoami                 # 自己是谁、hub 是谁
 python3 $S list                   # ★ 标出 hub；running/agent 说明是否活着
 python3 $S send hub "构建完了，产物在 /tmp/build.log"      # 往 hub 投一句话（会推到 QQ）
 python3 $S send "<会话标题>" "帮我看下这个报错"              # 用标题子串选会话
+python3 $S send "<会话标题>" "先停手，别再提交作业" --steer    # 插进它当前 turn 的下一步
 python3 $S tail "<会话标题>" 6                              # 看对端最近说了什么
 python3 $S call session/list '{"_request":{}}'             # 需要时直接打任意 Remote 方法
 ```
@@ -52,8 +53,15 @@ python3 $S call session/list '{"_request":{}}'             # 需要时直接打�
 适用：QQ 里一句话，让某个 GUI 会话 / 后台会话去做事、汇报进度。
 
 1. 选目标：`list` 里按标题认；`running=True` 表示它正有 turn 在跑（新建的 `running=False` 也正常）。
-2. `send <target> "<指令>"`。默认 `mode=queue`：如果对端正忙，消息排在它当前 turn 之后处理，
-   不会打断；用 `--steer` 才会插进当前 turn（对方会立刻看到这段话）。
+2. `send <target> "<指令>"`。两种落点：
+
+   | 模式 | inbox 落点 | 行为 |
+   |---|---|---|
+   | 默认（`queue`） | `next-turn` | 对方正忙时**排队**，等当前 turn 结束才看到，不打断 |
+   | `--steer` | `next-step`，并唤醒 driver | **插进当前 turn 的下一步**——急停、纠偏、补一句约束都用它；对方空闲时等于立刻开一轮 |
+
+   例：`send "MegaMoE train" "先停手，别再提交作业" --steer`（实测对端在同一个 turn 的第 36 步就收到了，
+   而不是等下一轮）。
 3. 跟进：`tail <target> N` 读它最近的 user/assistant 文本（直接解压会话日志，不惊动它）。
 4. 对端的回复**不会**自动回到 QQ；要它汇报，就在指令里写明，比如：
    `"做完后用 dsh_session.py send hub '完成：<一句话结论>'"`。

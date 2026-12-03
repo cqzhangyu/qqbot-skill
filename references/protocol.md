@@ -68,7 +68,9 @@ curl -sS --noproxy '*' -b /tmp/c.txt ...            # 之后用这个 jar
 - `content` 是 part 数组：`text` / `image`(`mediaType`+`data` base64) / `file`(`receiptId`)；
   至少一个非空白 part。
 - 返回值 `{"accepted": true}` 只表示进了目标 agent 的 inbox；**不**表示对方已处理完。
-- `mode=queue` 在对方 turn 运行中会把消息排到下一 turn，不打断；`steer` 立即插话。
+- `mode` 决定 inbox 落点：`queue` → `next-turn`（等当前 turn 结束），`steer` → `next-step`
+  并唤醒 driver（插进当前 turn 的下一步；对方空闲时等于立刻开一轮）。会话日志里能直接看到：
+  `agent/inbox/spliced` 的 `target` 是 `next-step` 还是 `next-turn`。
 - 已停止/被 idle 回收的会话也可以投——宿主会 resume 它。
 
 ## 4. 其它常用方法（namespace 都是 `session`）
